@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-primary: #0F766E;
+  --color-brand-soft: #CCFBF1;
+  --color-brand-bg: #F6FAF9;
+  --color-brand-dark: #173B3B;
+}
+
+body {
+  background-color: #F6FAF9;
+  color: #173B3B;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
