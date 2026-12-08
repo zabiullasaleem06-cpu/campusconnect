@@ -1,5 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Megaphone, Calendar, Search, LifeBuoy, ArrowUpRight, Clock, X } from 'lucide-react';
+import {
+  collection,
+  addDoc,
+  onSnapshot,
+  query,
+  orderBy,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { db } from '../firebase';
 
 const stats = [
   { label: 'Active Announcements', value: '12', change: '+3 today', icon: Megaphone },
@@ -8,44 +17,57 @@ const stats = [
   { label: 'Open Help Tickets', value: '4', change: 'Avg 2h reply', icon: LifeBuoy },
 ];
 
-const initialUpdates = [
-  {
-    tag: 'Announcement',
-    title: '3rd Semester Internal Assessment Schedule Released',
-    meta: 'Admin Office • 25 mins ago',
-  },
-  {
-    tag: 'Lost & Found',
-    title: 'Found: Black Casio Scientific Calculator in Lab 204',
-    meta: 'ECE Dept • 1 hour ago',
-  },
-  {
-    tag: 'Study Resource',
-    title: 'Network Analysis Module 1 & 2 Handwritten Notes PDF',
-    meta: 'Academic Share • 3 hours ago',
-  },
-];
-
 export default function Dashboard() {
-  const [updates, setUpdates] = useState(initialUpdates);
+  const [updates, setUpdates] = useState([]);
+  const [loadingPosts, setLoadingPosts] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [tag, setTag] = useState('Announcement');
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('Student Member');
 
-  function handleCreatePost(e) {
+  useEffect(() => {
+    const postsQuery = query(collection(db, 'posts'), orderBy('createdAt', 'desc'));
+
+    const unsubscribe = onSnapshot(
+      postsQuery,
+      (snapshot) => {
+        const fetchedPosts = snapshot.docs.map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+        }));
+        setUpdates(fetchedPosts);
+        setLoadingPosts(false);
+      },
+      (error) => {
+        console.error('Error listening to Firestore posts:', error);
+        setLoadingPosts(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  async function handleCreatePost(e) {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || isSubmitting) return;
 
-    const newPost = {
-      tag,
-      title: title.trim(),
-      meta: `${author.trim() || 'Student Member'} • Just now`,
-    };
+    setIsSubmitting(true);
+    try {
+      await addDoc(collection(db, 'posts'), {
+        tag,
+        title: title.trim(),
+        author: author.trim() || 'Student Member',
+        createdAt: serverTimestamp(),
+      });
 
-    setUpdates([newPost, ...updates]);
-    setTitle('');
-    setIsModalOpen(false);
+      setTitle('');
+      setIsModalOpen(false);
+    } catch (error) {
+      console.error('Error creating post in Firestore:', error);
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   return (
@@ -97,21 +119,41 @@ export default function Dashboard() {
           </span>
         </div>
 
-        <div className="divide-y divide-teal-900/10">
-          {updates.map((item, idx) => (
-            <div key={idx} className="py-4 first:pt-0 last:pb-0 flex items-start justify-between gap-4">
-              <div>
-                <span className="inline-block text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-[#CCFBF1] text-[#0F766E] mb-1.5">
-                  {item.tag}
-                </span>
-                <h4 className="text-sm font-medium text-[#173B3B]">{item.title}</h4>
-                <p className="text-xs text-[#173B3B]/60 mt-1 flex items-center gap-1">
-                  <Clock className="w-3 h-3" /> {item.meta}
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
+        {loadingPosts ? (
+          <p className="text-sm text-[#173B3B]/60 py-4">Loading campus posts...</p>
+        ) : updates.length === 0 ? (
+          <p className="text-sm text-[#173B3B]/60 py-4">
+            No posts yet. Click <strong>+ New Post</strong> to publish the first update!
+          </p>
+        ) : (
+          <div className="divide-y divide-teal-900/10">
+            {updates.map((item) => {
+              const formattedTime = item.createdAt?.toDate
+                ? item.createdAt.toDate().toLocaleString([], {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })
+                : 'Just now';
+
+              return (
+                <div
+                  key={item.id}
+                  className="py-4 first:pt-0 last:pb-0 flex items-start justify-between gap-4"
+                >
+                  <div>
+                    <span className="inline-block text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-[#CCFBF1] text-[#0F766E] mb-1.5">
+                      {item.tag}
+                    </span>
+                    <h4 className="text-sm font-medium text-[#173B3B]">{item.title}</h4>
+                    <p className="text-xs text-[#173B3B]/60 mt-1 flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> {item.author || 'Student Member'} • {formattedTime}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {isModalOpen && (
@@ -175,9 +217,10 @@ export default function Dashboard() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl text-sm font-medium bg-[#0F766E] hover:bg-[#115E59] text-white cursor-pointer"
+                  disabled={isSubmitting}
+                  className="px-4 py-2 rounded-xl text-sm font-medium bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-60 text-white cursor-pointer"
                 >
-                  Publish Post
+                  {isSubmitting ? 'Publishing...' : 'Publish Post'}
                 </button>
               </div>
             </form>
